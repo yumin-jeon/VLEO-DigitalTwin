@@ -1,0 +1,9 @@
+cache/
+slprj/
+*.slxc
+*.asv
+.env
+secrets*
+.DS_Store
+Thumbs.db
+.vscode/

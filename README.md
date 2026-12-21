@@ -1,43 +1,108 @@
 # VLEO-DIGITALTWIN
 
-초저궤도(VLEO) 위성의 자세제어를 **Simulink로 시뮬레이션하고, 3D 지구본(Cesium)에서 실시간으로 보고 조작하는 디지털 트윈**입니다.
+A digital twin of a **very-low-Earth-orbit (VLEO) satellite** that lets a team test the satellite's missions on the ground before it ever flies. A MATLAB/Simulink simulation computes orbit and attitude, a Python WebSocket relay carries data in both directions, and a CesiumJS front end draws the satellite and lets you fly it.
 
-> **이 저장소는 구조만 공개합니다.**
-> 팀 프로젝트라서 모든 파일의 코드·모델·데이터·3D 자산은 비워 두었고, 폴더와 파일 구성만 남겼습니다.
-> 실제 화면과 동작은 [포트폴리오](#)의 영상으로 볼 수 있습니다.
+Team project · 2026 · OCTOLAB (Korea Aerospace University) × LIG D&A
+My part: the CesiumJS front end (14 JavaScript modules).
 
-## 하는 일
+> **This repository shows structure only.**
+> Because this is a team project, the contents of every file (code, models, data, 3D assets) have been intentionally left out. Only the folder and file layout is published, so each file is a one-line placeholder.
+> Footage of the system in action is on my portfolio: [portfolio](https://yumin-jeon.github.io).
 
-- 위성의 자세와 궤도를 Simulink에서 시뮬레이션합니다.
-- 결과를 3D 지구본에 위성과 가상 표적(선박, 항공기, 발사체)으로 보여줍니다.
-- 웹 화면에서 제어 모드와 표적을 바꾸면 시뮬레이션에 반영됩니다.
-- 지상궤적, 전력, 외란, 자세 등을 모니터링하는 창을 제공합니다.
+## Highlights
 
-## 구성
+- The satellite orbits at 300 km and runs 11 control modes.
+- It can track 17 virtual targets: 10 ships, 6 aircraft and the Nuri launch vehicle.
+- Clicking a target in the browser becomes a tracking command; the UI flips to **LOCKED** when the pointing error drops below 1°.
+- In verification runs, the inertial (ECI), nadir and safe modes held roughly 0.01° of control error.
+- Recognition: Hanwha Aerospace CEO Award · 1st prize, ICT Convergence Project Competition · 1st prize, AI Convergence Capstone Design R&D Project.
+
+## Why very low orbit
+
+At roughly 250–450 km, the same optics give sharper ground resolution, communication delay drops and launch costs fall. The catch is that residual atmosphere adds drag and disturbance torque, and real hardware is hard to test on the ground. A digital twin closes that gap.
+
+## Architecture: three parts, one loop
 
 ```
-Simulink (시뮬레이션)  ⇄  중계 서버  ⇄  웹 브라우저 (3D 시각화·조작)
+┌─────────────────────────┐   files    ┌──────────────────┐  WebSocket  ┌───────────────────────┐
+│ Simulation              │ ─────────▶ │ Relay (Python)   │ ──────────▶ │ Front end (CesiumJS)  │
+│ MATLAB / Simulink       │            │ watches + routes │             │ 3D view, monitors, UI │
+│ orbit, attitude, flight │ ◀───────── │ both directions  │ ◀────────── │ sends every command   │
+│ software, actuators     │  commands  └──────────────────┘   commands  └───────────────────────┘
+└─────────────────────────┘
 ```
 
-## 폴더 구조
+**Simulation (MATLAB/Simulink).** Environment, flight software, actuators, and orbit and attitude dynamics. Disturbances come from the Sentman gas–surface interaction model, the NRLMSISE-00 atmosphere, EGM2008 gravity and the WMM2025 magnetic field. Reaction wheels, magnetorquers and a thruster carry out the commands.
+
+**Relay (Python).** Telemetry, target trajectories and user commands travel on three separate channels. The relay reconnects automatically, warns when telemetry goes stale, and automatically checks time order, valid values and motion limits before anything reaches the screen.
+
+**Front end (CesiumJS).** Draws the satellite and its targets in 3D and sends every command back to the simulation. Details below.
+
+## What the front end does
+
+**Live 3D view.** The satellite model with body axes, velocity, nadir and north/south indicators, an orbit trail and a sun line. Four cameras: tracking, satellite wide, satellite zoom, and a ground-sample-distance view with a scale bar.
+
+**Target layer.** Ships, aircraft and the Nuri rocket, each with its own 3D model and heading line. Roughly 185,000 time-series samples are rendered live. Orientation is derived from each target's velocity, old samples are pruned, and the layer resets cleanly when the simulation restarts.
+
+**Smooth playback.** Telemetry arrives once a second. The front end interpolates between packets, follows the simulation's clock speed and keeps the Cesium clock in sync, so motion stays smooth at any playback rate.
+
+**Mission Monitor window.** A separate, resizable window with several panels:
+- *Ground track map* in the style of Gpredict: ground track, coverage footprint, a predicted future track, day/night shading from the sun position, a polar view and the next ground-station pass with a countdown.
+- *Mission event timeline*: ground-station passes, passes over the region of interest and eclipses, with a list of upcoming events.
+- *Power panel*: battery state of charge, charge/discharge, and power consumption versus generation.
+- *Disturbance graphs*: force and torque broken down by cause (for example drag, solar radiation pressure, gravity gradient).
+- *LVLH attitude 3D view*: the satellite's attitude relative to its orbital frame, drawn with three.js.
+- *Reaction wheel monitor*: wheel speeds and torques at a glance.
+
+**Rule Commander.** Write rules such as "if this value holds for N seconds, switch to this mode". The browser sends the rules to the rule engine and shows what the engine reports back, so the browser and MATLAB windows never disagree.
+
+**Joystick, keyboard and graphs.** Fly the satellite with a flight joystick through the Gamepad API, or with the keyboard. Stick deflection sets a target body rate. Six live graphs compare commanded and actual angular rate and attitude.
+
+**Visual effects.** Sensor-style views such as a swath view that fits the field of view to the altitude.
+
+## Target tracking
+
+In target-tracking mode the front end draws a bounding box around the chosen target, and the box color shows the state:
+
+| State | Meaning |
+|---|---|
+| SELECTED | The target is clicked and gets a red bounding box |
+| TRACKING | The satellite slews toward it and the box turns orange |
+| LOCKED | Pointing error is under 1° |
+
+## Control modes
+
+Nine modes are available in the UI: no control, rate damping, inertial pointing, nadir pointing, interactive, sun pointing, headless, target pointing and target tracking. The simulation adds orbit recovery and automatic momentum dumping.
+
+## Interface between simulation and front end
+
+- Simulink writes telemetry (satellite state, attitude, wheel data, sun position and more) and target samples about once per simulated second.
+- The browser sends mode changes, angular-rate commands and target selections; the simulation reads and clears them on a fixed command period.
+- All file and JSON handling lives in a few dedicated MATLAB functions, because the Simulink function blocks that generate code cannot do file I/O themselves.
+
+## Repository structure
 
 ```
 VLEO-DIGITALTWIN/
-├─ vleo_attitude_simulink/            # Simulink 쪽 인터페이스
+├─ vleo_attitude_simulink/
 │  └─ Source/
-│     ├─ etc/                         #   웹과 주고받는 입출력 함수
-│     └─ rules/                       #   규칙 기반 모드 전환
+│     ├─ etc/          # simulation ↔ front end input/output functions
+│     └─ rules/        # rule-based mode switching
 └─ digital-twin-front-end/
-   ├─ run_simV1.bat                   #   통합 실행 스크립트
+   ├─ run_simV1.bat    # one-click launcher
    ├─ main/
-   │  ├─ websocket_relay.py           #   중계 서버
-   │  └─ html_refactoring/            #   웹 프론트엔드
+   │  ├─ websocket_relay.py     # relay server
+   │  └─ html_refactoring/      # web front end
    │     ├─ index.html, css/
-   │     └─ js/                       #     화면별 모듈 (3D 장면, 모니터, 조작 UI 등)
-   ├─ src/target/                     #   표적 데이터 처리
-   └─ data/                           #   런타임 데이터, 표적 생성기
+   │     └─ js/                 # 3D scene, monitors, controls, rule UI, joystick ...
+   ├─ src/target/      # target data handling
+   └─ data/            # runtime data, target generator
 ```
 
-## 사용 기술
+## Tech stack
 
-Simulink / MATLAB · Python (WebSocket) · JavaScript · CesiumJS · three.js
+| Area | Tools |
+|---|---|
+| Simulation | MATLAB, Simulink |
+| Relay | Python, WebSocket |
+| Front end | CesiumJS, JavaScript, Chart.js, three.js |

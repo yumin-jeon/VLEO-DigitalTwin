@@ -1,1 +1,1 @@
-/* [VLEO-DIGITALTWIN] ext-bridge.js — 확장 모듈 연결 | 팀 프로젝트로 내용은 공개하지 않습니다. */
+/* [VLEO-DIGITALTWIN] ext-bridge.js — Extension module bridge | Contents are not public (team project). */
